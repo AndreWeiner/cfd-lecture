@@ -9,6 +9,17 @@
 # %% [markdown]
 # [Lecture 4 slides](https://andreweiner.github.io/cfd-lecture-slides/consistency_stability_convergence.html)
 #
+# ## Learning objectives
+#
+# After this lecture, we will be able to:
+#
+# - Distinguish the consistency residual from the error in the numerical solution and use Taylor expansions to determine the order of a finite difference scheme.
+# - Derive the Lax–Wendroff update for linear convection and use its modified equation to identify the leading error.
+# - Compare the physical and numerical domains of dependence to explain the Courant condition and why satisfying it alone does not guarantee stability.
+# - Use von Neumann analysis to determine which Fourier modes grow or decay for central, upwind, and Lax–Wendroff discretizations of linear convection.
+# - Use the amplitude and phase of the amplification factor and the modified wavenumber to explain why a numerical wave may be damped or travel at the wrong speed.
+# - Estimate the convergence order from a refinement study and explain how the Lax–Richtmyer theorem connects consistency, stability, and convergence for a well-posed linear initial-value problem.
+#
 # ## From the PDE to the numerical solution
 #
 # In the [periodic convection–diffusion example from Lecture 3](lecture_03.py#example-forward-euler-with-central-and-upwind-convection), both forward Euler schemes ran stably at $C=0.04$ and $D=0.016$, but upwind convection damped the wave more. When will perturbations grow, and how accurately does a stable scheme transport a wave? We will use the same model problem to answer both questions.
