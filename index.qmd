@@ -18,7 +18,7 @@ Unless otherwise noted, these course materials are licensed under a [Creative Co
 | 3 | Finite difference method foundations | [Read](notebooks/lecture_03.py) | [Exercises](notebooks/exercise_03.py) | [Slides](https://andreweiner.github.io/cfd-lecture-slides/finite_difference_foundations.html) |
 | 4 | Consistency, stability, and convergence | [Read](notebooks/lecture_04.py) | [Exercises](notebooks/exercise_04.py) | [Slides](https://andreweiner.github.io/cfd-lecture-slides/consistency_stability_convergence.html) |
 | 5 | Finite difference methods for conservation laws | [Read](notebooks/lecture_05.py) | [Exercises](notebooks/exercise_05.py) | [Slides](https://andreweiner.github.io/cfd-lecture-slides/conservation_laws.html) |
-| 6 | Multidimensional finite difference methods | | | |
+| 6 | Multidimensional finite difference methods | [Read](notebooks/lecture_06.qmd) | [Exercises](notebooks/exercise_06.py) | [Slides](https://andreweiner.github.io/cfd-lecture-slides/multidimensional_finite_difference_methods.html) |
 | 7 | Finite volume method | | | |
 | 8 | Pressure-velocity coupling | | | |
 | 9 | Solving linear systems of equations | | | |

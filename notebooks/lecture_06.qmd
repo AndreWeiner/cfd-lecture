@@ -1,0 +1,395 @@
+---
+title: Multidimensional finite difference methods
+subtitle: Lecture 6
+---
+
+## Learning objectives
+
+After this lecture, we will be able to:
+
+- Locate a node on a two-dimensional uniform grid and identify the neighbors needed for first, second, and mixed partial derivatives.
+- Derive the central approximation of a mixed derivative by applying a first difference in each coordinate direction.
+- Discretize two-dimensional convection–diffusion using backward Euler in time and either upwind or central differences for convection.
+- Use a global node index to assemble the stencil coefficients into a matrix and impose boundary conditions in the linear system.
+- Compare how upwind and central convection represent the plume on two grids using a scalar profile at the same physical time and location.
+
+## A uniform grid in two dimensions
+
+In [Lecture 3](lecture_03.py#approximating-first-derivatives), one index located a node on a line. To locate a node in a rectangle, we choose a position along each of two coordinate axes. The domain extends from $0$ to $L_x$ in $x$ and from $0$ to $L_y$ in $y$. The grid has $N_x$ equally spaced points along the horizontal axis and $N_y$ along the vertical axis, including both endpoints in each direction. The $N_x$ points form $N_x-1$ intervals, and similarly for $y$. The **grid spacings** are therefore
+
+$$
+\Delta x=\frac{L_x}{N_x-1},\qquad
+\Delta y=\frac{L_y}{N_y-1}.
+$$
+
+Each spacing is constant along its own axis. The mesh can have different spacings in the two directions. Its $N_xN_y$ nodes are the intersections $(x_i,y_j)$, where
+
+$$
+x_i=i\,\Delta x,\quad i=0,\ldots,N_x-1,
+\qquad
+y_j=j\,\Delta y,\quad j=0,\ldots,N_y-1.
+$$
+
+![](media/mdfd-uniform-grid-light.svg){.light-content width=100% fig-alt="Uniform rectangular grid with domain lengths, spacings, and the indices of the nodes adjacent to (i,j)."}
+![](media/mdfd-uniform-grid-dark.svg){.dark-content width=100% fig-alt="Uniform rectangular grid with domain lengths, spacings, and the indices of the nodes adjacent to (i,j)."}
+
+At the highlighted node $(i,j)$, the **nodal value** $\varphi_{i,j}$ approximates the exact field evaluated at the coordinates of that node,
+
+$$
+\varphi_{i,j}\approx\varphi(x_i,y_j).
+$$
+
+For a time-dependent field, we also specify the time level $t^n$, giving $\varphi_{i,j}^{n}\approx\varphi(x_i,y_j,t^n)$. We suppress the time index while constructing the spatial operators, since each spatial difference uses values at the same time.
+
+## Approximating first derivatives
+
+How does $\varphi$ change with $x$ while $y$ stays fixed? On the grid, we follow row $j$ and vary only $i$. To approximate $\partial\varphi/\partial y$, we follow column $i$ and vary only $j$. The forward, backward, and central operators from Lecture 3 acquire a subscript indicating the direction of differentiation.
+
+| Difference | Approximation of $\partial\varphi/\partial x$ at $(x_i,y_j)$ | Approximation of $\partial\varphi/\partial y$ at $(x_i,y_j)$ |
+|:--|:--|:--|
+| Forward | $D_x^+\varphi_{i,j}=\dfrac{\varphi_{i+1,j}-\varphi_{i,j}}{\Delta x}$ | $D_y^+\varphi_{i,j}=\dfrac{\varphi_{i,j+1}-\varphi_{i,j}}{\Delta y}$ |
+| Backward | $D_x^-\varphi_{i,j}=\dfrac{\varphi_{i,j}-\varphi_{i-1,j}}{\Delta x}$ | $D_y^-\varphi_{i,j}=\dfrac{\varphi_{i,j}-\varphi_{i,j-1}}{\Delta y}$ |
+| Central | $D_x^0\varphi_{i,j}=\dfrac{\varphi_{i+1,j}-\varphi_{i-1,j}}{2\Delta x}$ | $D_y^0\varphi_{i,j}=\dfrac{\varphi_{i,j+1}-\varphi_{i,j-1}}{2\Delta y}$ |
+
+The one-dimensional Taylor analysis applies along each grid line. Evaluated on exact nodal samples of a smooth field, the one-sided differences are first-order accurate and the central differences are second-order accurate in the spacing of the differentiation direction. At $i=0$, for example, the forward difference in $x$ uses two available nodes. At the same node, the central difference in $x$ would require a value outside the domain.
+
+## Approximating second derivatives
+
+### Two differences in the same direction
+
+To approximate $\partial^2\varphi/\partial x^2$, we compare the slope immediately to the right of $(i,j)$ with the slope immediately to its left. Those slopes are centered half a spacing to either side of $x_i$, so their centers are $\Delta x$ apart. The resulting compact central difference is
+
+$$
+\begin{aligned}
+D_x^-D_x^+\varphi_{i,j}
+&=\frac{1}{\Delta x}
+\left(\frac{\varphi_{i+1,j}-\varphi_{i,j}}{\Delta x}
+     -\frac{\varphi_{i,j}-\varphi_{i-1,j}}{\Delta x}\right)\\
+&=\frac{\varphi_{i+1,j}-2\varphi_{i,j}+\varphi_{i-1,j}}{\Delta x^2}
+\approx \frac{\partial^2\varphi}{\partial x^2}(x_i,y_j).
+\end{aligned}
+$$
+
+The same construction along column $i$ gives
+
+$$
+D_y^-D_y^+\varphi_{i,j}
+=\frac{\varphi_{i,j+1}-2\varphi_{i,j}+\varphi_{i,j-1}}{\Delta y^2}
+\approx \frac{\partial^2\varphi}{\partial y^2}(x_i,y_j).
+$$
+
+For a sufficiently smooth field these approximations have truncation errors of order $\mathcal O(\Delta x^2)$ and $\mathcal O(\Delta y^2)$, respectively. Their sum approximates the two-dimensional Laplacian $\nabla^2\varphi$. The two three-point formulas share a center, so the resulting **five-point stencil** uses $(i,j)$ and its four neighbors along the coordinate lines.
+
+### One difference in each direction
+
+The mixed derivative $\partial_x(\partial_y\varphi)$ measures how the slope in $y$ changes as we move along $x$. To approximate it at $(i,j)$, we first estimate that slope on the two neighboring columns. We denote the estimated slope by $g_{k,j}=D_y^0\varphi_{k,j}$. On columns $i-1$ and $i+1$ we obtain
+
+$$
+g_{i-1,j}=\frac{\varphi_{i-1,j+1}-\varphi_{i-1,j-1}}{2\Delta y},
+\qquad
+g_{i+1,j}=\frac{\varphi_{i+1,j+1}-\varphi_{i+1,j-1}}{2\Delta y}.
+$$
+
+The two estimates are centered at the same height $y_j$ and are $2\Delta x$ apart. Taking their central difference in $x$ gives
+
+$$
+\begin{aligned}
+D_x^0D_y^0\varphi_{i,j}
+&=\frac{g_{i+1,j}-g_{i-1,j}}{2\Delta x}\\
+&=\frac{\varphi_{i+1,j+1}-\varphi_{i+1,j-1}
+       -\varphi_{i-1,j+1}+\varphi_{i-1,j-1}}
+      {4\Delta x\,\Delta y}
+\approx \frac{\partial^2\varphi}{\partial x\,\partial y}(x_i,y_j).
+\end{aligned}
+$$
+
+Only the four diagonal neighbors contribute. Changing the order of the two central differences gives the same coefficients on this grid. For a sufficiently smooth field, Taylor expansion gives a truncation error of order $\mathcal O(\Delta x^2+\Delta y^2)$. We can check the signs with $\varphi(x,y)=xy$. Its slope in $y$ is $x$, so the two intermediate slopes are $x_{i-1}$ and $x_{i+1}$, and their difference divided by $2\Delta x$ gives the exact mixed derivative, $1$.
+
+## Convection and diffusion in a prescribed corner flow
+
+We consider a scalar $\varphi(x,y,t)$ with constant diffusivity $\Gamma>0$ in the square $0\leq x,y\leq L$. We prescribe a steady velocity field with reference speed $U>0$,
+
+$$
+\mathbf{u}(x,y)=
+\begin{pmatrix}u(x,y)\\v(x,y)\end{pmatrix}
+=U\begin{pmatrix}x/L\\-y/L\end{pmatrix}.
+$$
+
+Fluid enters through the top edge and leaves through the right edge. The velocity is tangent to the left and bottom edges and vanishes at their intersection. At node $(i,j)$, direct substitution gives $u_{i,j}=Ux_i/L$ and $v_{i,j}=-Uy_j/L$. For example, the vector at $(0.6L,0.8L)$ is $(0.6U,-0.8U)$. Both components are known before we solve for the scalar.
+
+![](media/mdfd-corner-flow-light.svg){.light-content width=100% fig-alt="Corner-flow velocity sampled at the nodes of a square grid. The arrows point downward and to the right in the interior."}
+![](media/mdfd-corner-flow-dark.svg){.dark-content width=100% fig-alt="Corner-flow velocity sampled at the nodes of a square grid. The arrows point downward and to the right in the interior."}
+
+The two-dimensional **convection–diffusion equation** is
+
+$$
+\frac{\partial\varphi}{\partial t}
++u\frac{\partial\varphi}{\partial x}
++v\frac{\partial\varphi}{\partial y}
+=\Gamma\left(
+\frac{\partial^2\varphi}{\partial x^2}
++\frac{\partial^2\varphi}{\partial y^2}\right).
+$$
+
+The velocity has zero divergence because $\partial u/\partial x=U/L$ and $\partial v/\partial y=-U/L$. Hence the continuous convective term also equals $\nabla\cdot(\mathbf{u}\varphi)$. Here we discretize the displayed **advective form** by multiplying each nodal velocity component by a difference approximation to the corresponding derivative. Isotropic diffusion on this Cartesian grid requires only the two pure second derivatives.
+
+![](media/mdfd-boundaries-light.svg){.light-content width=100% fig-alt="Square domain with a shallow inlet profile above the top edge, peaking at x/L = 0.25 and zero on the right half, zero normal derivative on the other three edges, and zero initial scalar throughout."}
+![](media/mdfd-boundaries-dark.svg){.dark-content width=100% fig-alt="Square domain with a shallow inlet profile above the top edge, peaking at x/L = 0.25 and zero on the right half, zero normal derivative on the other three edges, and zero initial scalar throughout."}
+
+Initially the scalar is zero throughout the square. At the top edge we introduce scalar with a prescribed value that increases smoothly from zero,
+
+$$
+\varphi(x,L,t)=g(x,t)
+=\varphi_{\mathrm{ref}}\left(1-e^{-t/\tau}\right)f(x/L),
+\qquad \tau>0.
+$$
+
+The inlet profile is concentrated on the left half of the top edge. With $\xi=x/L$, we prescribe
+
+$$
+f(\xi)=
+\begin{cases}
+\sin^2(2\pi\xi), & 0\leq \xi\leq 1/2,\\
+0, & 1/2<\xi\leq 1.
+\end{cases}
+$$
+
+At the left and bottom edges we impose zero normal scalar flux. Since the normal velocity also vanishes there, this amounts to $\partial\varphi/\partial n=0$, where $n$ denotes the outward normal direction. At the right edge we likewise prescribe zero **diffusive** flux, $-\Gamma\,\partial\varphi/\partial n=0$. Scalar can still leave this edge by convection at speed $U$.
+
+### Backward Euler with upwind or central convection
+
+At time $t^n$ we know $\varphi_{i,j}^n$ and want to compute $\varphi_{i,j}^{n+1}$ at $t^{n+1}=t^n+\Delta t$. Backward Euler approximates the time derivative by the change over this step and evaluates all spatial derivatives at its end. At an interior node the resulting equation is
+
+$$
+\begin{aligned}
+\frac{\varphi_{i,j}^{n+1}-\varphi_{i,j}^n}{\Delta t}
++u_{i,j}\,D_x\varphi_{i,j}^{n+1}
++v_{i,j}\,D_y\varphi_{i,j}^{n+1}
+={}&\Gamma\frac{\varphi_{i+1,j}^{n+1}-2\varphi_{i,j}^{n+1}+\varphi_{i-1,j}^{n+1}}{\Delta x^2}\\
+&+\Gamma\frac{\varphi_{i,j+1}^{n+1}-2\varphi_{i,j}^{n+1}+\varphi_{i,j-1}^{n+1}}{\Delta y^2}.
+\end{aligned}
+$$
+
+The diffusion terms use the central second differences derived above. The operators $D_x$ and $D_y$ specify how we approximate convection. For **central convection** we use $D_x^0$ and $D_y^0$. For **upwind convection**, we choose the upstream difference independently in each coordinate direction,
+
+$$
+D_x=\begin{cases}D_x^- & u_{i,j}>0,\\ D_x^+ & u_{i,j}<0,\end{cases}
+\qquad
+D_y=\begin{cases}D_y^- & v_{i,j}>0,\\ D_y^+ & v_{i,j}<0.\end{cases}
+$$
+
+When a component vanishes, its convective contribution is zero. To write the **upwind approximation** explicitly for all velocity directions, we define $\sigma_x=\operatorname{sgn}(u_{i,j})$ and $\sigma_y=\operatorname{sgn}(v_{i,j})$, with $\operatorname{sgn}(0)=0$. Then
+
+$$
+\begin{aligned}
+\left[u\,\partial_x\varphi+v\,\partial_y\varphi\right]_{i,j}^{n+1}
+&\approx |u_{i,j}|\frac{\varphi_{i,j}^{n+1}-\varphi_{i-\sigma_x,j}^{n+1}}{\Delta x}\\
+&\quad+|v_{i,j}|\frac{\varphi_{i,j}^{n+1}-\varphi_{i,j-\sigma_y}^{n+1}}{\Delta y}.
+\end{aligned}
+$$
+
+For example, if $u_{i,j}<0$, the upstream value in $x$ is $\varphi_{i+1,j}^{n+1}$. Multiplying its forward difference by the negative velocity gives the first term above. The sign of $v_{i,j}$ selects the upstream value in $y$ independently. In our corner flow the upstream indices simplify to $(i-1,j)$ and $(i,j+1)$ at every interior node.
+
+For the **central approximation**, the two neighbors in each direction enter for either sign of the velocity,
+
+$$
+\begin{aligned}
+\left[u\,\partial_x\varphi+v\,\partial_y\varphi\right]_{i,j}^{n+1}
+&\approx u_{i,j}\frac{\varphi_{i+1,j}^{n+1}-\varphi_{i-1,j}^{n+1}}{2\Delta x}\\
+&\quad+v_{i,j}\frac{\varphi_{i,j+1}^{n+1}-\varphi_{i,j-1}^{n+1}}{2\Delta y}.
+\end{aligned}
+$$
+
+### Collecting the stencil coefficients
+
+We multiply the backward Euler equation by $\Delta t$ and move all new-time terms to the left. For the equation at $(i,j)$, we label each coefficient by the grid node whose value it multiplies. For example, $A_{i+1,j}$ multiplies $\varphi_{i+1,j}^{n+1}$. These weights belong to the current equation: moving to another row changes the local velocity and can change the weights. Both convection approximations give a **five-point stencil**,
+
+$$
+\begin{aligned}
+ A_{i,j}\varphi_{i,j}^{n+1}
+ &+A_{i-1,j}\varphi_{i-1,j}^{n+1}
+ +A_{i+1,j}\varphi_{i+1,j}^{n+1}\\
+ &+A_{i,j-1}\varphi_{i,j-1}^{n+1}
+ +A_{i,j+1}\varphi_{i,j+1}^{n+1}
+ =\varphi_{i,j}^n.
+\end{aligned}
+$$
+
+As in Lecture 3, we use nonnegative Courant numbers to measure distance traveled during one step in units of the grid spacing. At node $(i,j)$, these numbers and the corresponding diffusion numbers are given by
+
+$$
+\begin{aligned}
+ C_x&=\frac{|u_{i,j}|\Delta t}{\Delta x}, & \sigma_x&=\operatorname{sgn}(u_{i,j}), &
+ \mu_x&=\frac{\Gamma\Delta t}{\Delta x^2},\\
+ C_y&=\frac{|v_{i,j}|\Delta t}{\Delta y}, & \sigma_y&=\operatorname{sgn}(v_{i,j}), &
+ \mu_y&=\frac{\Gamma\Delta t}{\Delta y^2}.
+\end{aligned}
+$$
+
+Here $\mu_x$ and $\mu_y$ are the diffusion numbers. The signs $\sigma_x,\sigma_y$ and magnitudes $C_x,C_y$ are evaluated separately at each $(i,j)$, so the same formulas apply when a velocity component changes sign across the domain. Thus $\sigma_x C_x=u_{i,j}\Delta t/\Delta x$ and $\sigma_y C_y=v_{i,j}\Delta t/\Delta y$ are the signed displacements predicted by the local velocity over one step, measured in grid intervals.
+
+**Time and diffusion.** Backward Euler contributes $+\varphi_{i,j}^{n+1}$ on the left and $\varphi_{i,j}^n$ on the right, so the center coefficient starts at $1$. Moving diffusion to the left changes its sign. For example, the $x$ contribution becomes
+
+$$
+-\mu_x\bigl(\varphi_{i+1,j}^{n+1}-2\varphi_{i,j}^{n+1}+\varphi_{i-1,j}^{n+1}\bigr).
+$$
+
+Reading off the multipliers gives $-\mu_x$ at each horizontal neighbor and $+2\mu_x$ at the center. The $y$ contribution gives $-\mu_y$ at each vertical neighbor and $+2\mu_y$ at the center. Before adding convection we therefore have $A_{i,j}=1+2\mu_x+2\mu_y$.
+
+**Upwind convection.** After multiplying by $\Delta t$, the $x$ term is $C_x(\varphi_{i,j}^{n+1}-\varphi_{i-\sigma_x,j}^{n+1})$. It adds $C_x$ to the center and subtracts $C_x$ from the upstream neighbor's coefficient. For positive $u_{i,j}$ that neighbor has offset $(-1,0)$, and for negative $u_{i,j}$ it has offset $(1,0)$. We can collect the two possibilities in one pair of expressions,
+
+$$
+A_{i-1,j}=-\mu_x-\frac{1+\sigma_x}{2}C_x,\qquad
+A_{i+1,j}=-\mu_x-\frac{1-\sigma_x}{2}C_x.
+$$
+
+For $\sigma_x=1$ the first sign factor equals one and the second equals zero. For $\sigma_x=-1$ they exchange roles. If $u_{i,j}=0$, then $C_x=0$. Applying the same argument in $y$ assigns $-C_y$ to the upstream vertical neighbor and adds $C_y$ to the center. The full upwind center coefficient is therefore $1+2\mu_x+2\mu_y+C_x+C_y$.
+
+**Central convection.** The $x$ term now reads $(\sigma_x C_x/2)(\varphi_{i+1,j}^{n+1}-\varphi_{i-1,j}^{n+1})$. The coefficient at offset $(1,0)$ gains $+\sigma_x C_x/2$ and the coefficient at $(-1,0)$ gains $-\sigma_x C_x/2$. In $y$, offsets $(0,1)$ and $(0,-1)$ gain $+\sigma_y C_y/2$ and $-\sigma_y C_y/2$, respectively. Both central differences use only neighboring values, so the center retains its time and diffusion contributions. Adding the contributions at each offset gives the complete row below.
+
+| Coefficient | Upwind convection | Central convection |
+|:--|:--|:--|
+| $A_{i-1,j}$ | $-\mu_x-(1+\sigma_x)C_x/2$ | $-\mu_x-\sigma_x C_x/2$ |
+| $A_{i+1,j}$ | $-\mu_x-(1-\sigma_x)C_x/2$ | $-\mu_x+\sigma_x C_x/2$ |
+| $A_{i,j-1}$ | $-\mu_y-(1+\sigma_y)C_y/2$ | $-\mu_y-\sigma_y C_y/2$ |
+| $A_{i,j+1}$ | $-\mu_y-(1-\sigma_y)C_y/2$ | $-\mu_y+\sigma_y C_y/2$ |
+| $A_{i,j}$ | $1+2\mu_x+2\mu_y+C_x+C_y$ | $1+2\mu_x+2\mu_y$ |
+
+For the corner flow, inserting $\sigma_x=1$ and $\sigma_y=-1$ gives $A_{i-1,j}=-\mu_x-C_x$ and $A_{i,j+1}=-\mu_y-C_y$ for upwind convection. The other two neighbor coefficients contain diffusion alone. For either scheme the five coefficients sum to one, as required for an interior update that preserves a constant field.
+
+Upwind convection keeps the neighbor coefficients nonpositive for either velocity sign. Central convection can give a positive coefficient on the downstream side whenever $C_x>2\mu_x$ or $C_y>2\mu_y$, and spatial oscillations can occur. For example, the first inequality reduces to $|u_{i,j}|\Delta x/\Gamma>2$ and is independent of the time step. For smooth solutions the interior convection approximation is first-order accurate in space for upwind and second-order for central differences. Backward Euler is first-order accurate in time in both cases.
+
+## Assembling the linear system
+
+The stencil gives one equation for each interior node. To assemble the system, we give every node a matrix column and supply an equation for each boundary node.
+
+### How do we number the grid nodes?
+
+![](media/mdfd-global-indices-light.svg){.light-content width=100% fig-alt="A four-by-four grid numbered from 0 to 15, with node 5 and the four nodes used in its stencil highlighted."}
+![](media/mdfd-global-indices-dark.svg){.dark-content width=100% fig-alt="A four-by-four grid numbered from 0 to 15, with node 5 and the four nodes used in its stencil highlighted."}
+
+The numbering starts at the lower left and proceeds from left to right along each horizontal line. In the sketch the bottom line contains nodes $0$ through $3$, so the next line starts at $4$. To reach $(i,j)$, we skip $j$ complete lines of $N_x$ nodes each and then move $i$ positions along line $j$. This gives the **global node index**
+
+$$
+k=i+N_xj,\qquad 0\le k<N_xN_y.
+$$
+
+At the highlighted node $(1,1)$, $k=1+4\cdot1=5$. Its horizontal neighbors have indices $4$ and $6$, and its vertical neighbors have indices $1$ and $9$. Nodes $3$ and $4$ are consecutive in the numbering but lie on different grid lines. An interior stencil connects only nodes that are neighbors on the grid.
+
+### From the stencil to a linear system
+
+Each node supplies one equation. Stacking the equations in the order shown in the sketch gives the following system for the $4\times4$ grid. Each column of the coefficient matrix corresponds to the nodal value at the same position in the solution vector.
+
+$$
+\underbrace{\begin{bmatrix}
+[\mathbf A]_{0,0}& [\mathbf A]_{0,1}&\cdots&[\mathbf A]_{0,15}\\
+[\mathbf A]_{1,0}& [\mathbf A]_{1,1}&\cdots&[\mathbf A]_{1,15}\\
+\vdots&\vdots&\ddots&\vdots\\
+[\mathbf A]_{15,0}&[\mathbf A]_{15,1}&\cdots&[\mathbf A]_{15,15}
+\end{bmatrix}}_{\text{coefficient matrix }\mathbf A}
+\underbrace{\begin{bmatrix}
+\varphi_{0,0}^{n+1}\\ \varphi_{1,0}^{n+1}\\ \vdots\\ \varphi_{3,3}^{n+1}
+\end{bmatrix}}_{\text{solution vector }\boldsymbol{\varphi}^{n+1}}
+=
+\underbrace{\begin{bmatrix}
+b_0\\ b_1\\ \vdots\\ b_{15}
+\end{bmatrix}}_{\text{right-hand-side vector }\mathbf b}.
+$$
+
+The vector $\mathbf b$ contains the known terms for this time step. Although the PDE has no volumetric source, backward Euler contributes $b_k=\varphi_{i,j}^n$ at every interior node. At the first step these entries vanish because the initial field is zero. The prescribed inlet already has positive values on part of the top edge at $t^1=\Delta t$, so the boundary equations make $\mathbf b$ nonzero.
+
+Here we assume that a suitable linear solver is available to compute $\boldsymbol{\varphi}^{n+1}$ from $\mathbf A$ and $\mathbf b$ at each time step. In the later lecture on iterative solvers, we will see how CFD codes typically solve these sparse systems.
+
+How does a stencil coefficient become a matrix entry? On our $4\times4$ grid, the equation at $(1,1)$ occupies row $5$. Its right neighbor is grid node $(2,1)$, which has global index $6$. The term $A_{2,1}\varphi_{2,1}^{n+1}$ in this equation therefore places the coefficient $A_{2,1}$ in row $5$, column $6$ of $\mathbf A$. The five stencil positions fill the following columns.
+
+| Column $\ell$ | $1$ | $4$ | $5$ | $6$ | $9$ |
+|:--|:--:|:--:|:--:|:--:|:--:|
+| Grid node | $(1,0)$ | $(0,1)$ | $(1,1)$ | $(2,1)$ | $(1,2)$ |
+| $[\mathbf A]_{5,\ell}$ | $A_{1,0}$ | $A_{0,1}$ | $A_{1,1}$ | $A_{2,1}$ | $A_{1,2}$ |
+
+The other eleven entries in row $5$ are zero, and $b_5=\varphi_{1,1}^n$. For a general interior node $k$, the same argument gives the column offsets $-N_x,-1,0,1,N_x$. Both convection approximations use these positions. Their coefficients differ.
+
+### Boundary conditions on the four edges
+
+A **Dirichlet condition** prescribes the scalar value $g$. A **Neumann condition** prescribes the outward normal derivative $h=\nabla\varphi\cdot\mathbf n$. If the given quantity is an outward diffusive flux $q$, then $h=-q/\Gamma$. On the left and bottom edges, the outward normal points toward decreasing coordinates. This sets the sign of the one-sided derivative.
+
+The last column has index $I=N_x-1$, and the last row has index $J=N_y-1$. Each row shows two alternatives for the equation at a boundary node. The prescribed boundary data determine which equation applies. All scalar values and boundary data in the table are evaluated at $t^{n+1}$. On an edge, $g$ or $h$ denotes the prescribed data at the indicated node.
+
+| Edge and outward derivative | Prescribed value $g$ (Dirichlet) | Prescribed outward derivative $h$ (Neumann) |
+|:--|:--|:--|
+| Top, $+\partial_y$ | $\varphi_{i,J}=g$ | $\varphi_{i,J}-\varphi_{i,J-1}=\Delta y\,h$ |
+| Bottom, $-\partial_y$ | $\varphi_{i,0}=g$ | $\varphi_{i,0}-\varphi_{i,1}=\Delta y\,h$ |
+| Left, $-\partial_x$ | $\varphi_{0,j}=g$ | $\varphi_{0,j}-\varphi_{1,j}=\Delta x\,h$ |
+| Right, $+\partial_x$ | $\varphi_{I,j}=g$ | $\varphi_{I,j}-\varphi_{I-1,j}=\Delta x\,h$ |
+
+For example, the bottom normal derivative is $-\partial_y\varphi$. Using a forward difference in $y$ gives $-(\varphi_{i,1}-\varphi_{i,0})/\Delta y=h$, which yields the bottom equation in the table. These two-point approximations of the normal derivative are first-order accurate. The second-order spatial accuracy derived for the central stencil applies in the interior.
+
+#### Keeping the boundary nodes in the solution vector
+
+In the corner-flow problem, the prescribed inlet profile gives a Dirichlet condition on the top edge. The other three edges have a homogeneous Neumann condition ($h=0$). We assign both top corners to the top edge and both bottom corners to the bottom edge. The side equations then apply for $0<j<J$. This gives exactly one equation per boundary node.
+
+A top boundary row has $[\mathbf A]_{k,k}=1$ and $b_k=g(x_i,t^{n+1})$. A Neumann row has $1$ in the boundary node's column and $-1$ in the adjacent interior-facing node's column. Its right-hand-side entry is zero for this problem. For instance, row $1$ reads $\varphi_{1,0}^{n+1}-\varphi_{1,1}^{n+1}=0$, so $[\mathbf A]_{1,1}=1$ and $[\mathbf A]_{1,5}=-1$.
+
+[]{#tridiagonal-structure}
+
+We can see the structure of the assembled matrix by grouping its rows and columns according to horizontal grid line. On the $4\times4$ grid, each group contains four consecutive nodes. Grouping them from bottom to top gives
+
+$$
+\mathbf A=
+\begin{bmatrix}
+\mathbf I & -\mathbf I & \mathbf 0 & \mathbf 0\\
+\mathbf B_{1,0} & \mathbf B_{1,1} & \mathbf B_{1,2} & \mathbf 0\\
+\mathbf 0 & \mathbf B_{2,1} & \mathbf B_{2,2} & \mathbf B_{2,3}\\
+\mathbf 0 & \mathbf 0 & \mathbf 0 & \mathbf I
+\end{bmatrix}.
+$$
+
+Each $4\times4$ block $\mathbf B_{j,m}$ contains the entries for equations on line $j$ and unknowns on line $m$. For example, row $5$ couples to column $1$ on line $0$, columns $4,5,6$ on line $1$, and column $9$ on line $2$. These entries fall in three adjacent blocks. The first block row enforces the bottom derivative, and the last sets the top values. Only the main block diagonal and its two immediate neighbors can contain nonzero blocks. This is the **block tridiagonal** structure of the matrix.
+
+For example, the diagonal block $\mathbf B_{1,1}$ contains rows and columns $4$ through $7$, corresponding to the four nodes on grid line $j=1$.
+
+$$
+\mathbf B_{1,1} =
+\begin{bmatrix}
+1       & -1      & 0       & 0       \\
+A_{0,1} & A_{1,1} & A_{2,1} & 0       \\
+0       & A_{1,1} & A_{2,1} & A_{3,1} \\
+0       & 0       & -1      & 1
+\end{bmatrix}.
+$$
+
+The first and last rows impose the zero normal derivative at the left and right boundaries. In each interior row, the $A$ coefficients come from the [stencil coefficient table](#collecting-the-stencil-coefficients) for the chosen convection scheme, evaluated at that row's node. For example, $A_{1,1}$ multiplies the center value in row $5$ and the left neighbor in row $6$, so its numerical value can differ between rows.
+
+#### Eliminating boundary values before the solve
+
+For assembly by hand, keeping all nodes makes the correspondence between grid nodes and matrix rows easy to see. For this problem, we can also solve for just the $(N_x-2)(N_y-2)$ interior values. The difference between the two treatments is clearest in an equation next to a boundary.
+
+- **Prescribed value.** In the row at $(i,J-1)$, the top neighbor contributes $A_{i,J}\,g(x_i,t^{n+1})$. Moving this known term to the right subtracts it from the right-hand-side entry and eliminates the top neighbor’s column from the interior system.
+- **Prescribed derivative.** In the row at $(i,1)$, the bottom neighbor has value $\varphi_{i,0}^{n+1}=\varphi_{i,1}^{n+1}+\Delta y\,h$. Substitution **adds** $A_{i,0}$ to the diagonal and **subtracts** $A_{i,0}\Delta y\,h$ from the right-hand-side entry. For the homogeneous condition here, only the diagonal changes. The left and right edges follow the same substitution with $\Delta x$.
+
+Thus a $4\times4$ grid gives either sixteen equations including boundary rows or four equations for the interior values. Both formulations give the same interior solution when they use the same boundary formulas. With the smaller system, we recover the boundary values afterward from those formulas. For a steady prescribed velocity and fixed $\Delta t$, either matrix can be assembled once. Each time step requires a new right-hand-side vector and a solve for the new nodal values.
+
+## Comparing the two solutions
+
+How does the prescribed scalar spread from the top edge into the square? We solve the corner-flow problem on the same $25\times25$ grid with both convection stencils. We choose $UL/\Gamma=400$, an inlet ramp time $\tau U/L=0.25$, and a backward Euler time step $\Delta t\,U/L=0.01$. The animations use Jacobi iteration to solve the implicit equations at each time step. Both panels show the nodal values on the same color scale, with one frame every five time steps.
+
+<video class="light-content" controls loop playsinline muted preload="auto" width="100%" aria-label="Corner-flow scalar evolving from the top inlet, with upwind convection on the left and central convection on the right."><source src="media/mdfd-solution-light.webm" type="video/webm"></video>
+<video class="dark-content" controls loop playsinline muted preload="auto" width="100%" aria-label="Corner-flow scalar evolving from the top inlet, with upwind convection on the left and central convection on the right."><source src="media/mdfd-solution-dark.webm" type="video/webm"></video>
+
+The region of high scalar value travels down from the inlet and turns toward the right edge. The upwind solution spreads the inlet profile over a wider region. At $tU/L=3$, the largest nodal difference between the two panels is about $0.26\,\varphi_{\mathrm{ref}}$. The central solution has a small undershoot near the plume edge (minimum approximately $-0.003\,\varphi_{\mathrm{ref}}$). Both schemes use the same physical diffusivity and time step, so the difference between the panels comes from the convection stencil.
+
+### Doubling the grid resolution
+
+We now halve the spacing in both directions. Each side has $48$ intervals instead of $24$, giving $49\times49$ nodes including the endpoints. The physical diffusivity, time step, inlet data, and color scale are the same as in the first animation.
+
+<video class="light-content" controls loop playsinline muted preload="metadata" width="100%" aria-label="Refined 49 by 49 grid, with upwind convection on the left and central convection on the right."><source src="media/mdfd-solution-fine-light.webm" type="video/webm"></video>
+<video class="dark-content" controls loop playsinline muted preload="metadata" width="100%" aria-label="Refined 49 by 49 grid, with upwind convection on the left and central convection on the right."><source src="media/mdfd-solution-fine-dark.webm" type="video/webm"></video>
+
+### A cross-section at midheight {#midheight-profiles}
+
+At the final time $tU/L=3$, we take a horizontal cut through the plume at $y/L=0.5$ and plot $\varphi/\varphi_{\mathrm{ref}}$ against $x/L$. This cut follows row $j=12$ on the $25\times25$ grid and row $j=24$ on the $49\times49$ grid. Each curve connects the computed values along its own row.
+
+![](media/mdfd-midheight-light.svg){.light-content width=100% fig-alt="Horizontal scalar profiles at midheight and final time for upwind and central convection on both grids."}
+![](media/mdfd-midheight-dark.svg){.dark-content width=100% fig-alt="Horizontal scalar profiles at midheight and final time for upwind and central convection on both grids."}
+
+At the center of the square, the following values are normalized by $\varphi_{\mathrm{ref}}$. At $tU/L=3$, the coarse grid gives $0.726$ for upwind convection and $0.914$ for central convection. On the refined grid the corresponding values are $0.807$ and $0.915$. Refinement raises the upwind profile near the plume peak, reducing the gap between the schemes at this point from $0.189$ to $0.108$ in units of $\varphi_{\mathrm{ref}}$.
