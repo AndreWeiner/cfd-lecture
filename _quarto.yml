@@ -15,7 +15,9 @@ project:
     - notebooks/exercise_04.py
     - notebooks/exercise_05.py
     - notebooks/lecture_06.qmd
+    - notebooks/lecture_07.qmd
     - notebooks/exercise_06.py
+    - notebooks/exercise_07.py
   resources:
     - videos/*.mp4
     - notebooks/media/pde-*.mp4
@@ -23,6 +25,9 @@ project:
     - notebooks/media/fd-*.webm
     - notebooks/media/cl-*.svg
     - notebooks/media/mdfd-*.svg
+    - notebooks/media/fv-*.svg
+    - notebooks/media/fv-exact-plume-*.mp4
+    - notebooks/media/fv-dual-cells.json
     - notebooks/media/mdfd-*.webm
     - notebooks/media/cl-*.mp4
     - notebooks/media/csc-*.svg
@@ -94,6 +99,14 @@ website:
               - href: notebooks/exercise_06.py
                 text: Practice
               - href: https://andreweiner.github.io/cfd-lecture-slides/multidimensional_finite_difference_methods.html
+                text: Slides
+          - section: Finite volume method
+            contents:
+              - href: notebooks/lecture_07.qmd
+                text: Lecture
+              - href: notebooks/exercise_07.py
+                text: Practice
+              - href: https://andreweiner.github.io/cfd-lecture-slides/finite_volume_method.html
                 text: Slides
 
 format:

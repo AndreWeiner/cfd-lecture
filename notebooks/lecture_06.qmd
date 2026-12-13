@@ -332,7 +332,37 @@ A top boundary row has $[\mathbf A]_{k,k}=1$ and $b_k=g(x_i,t^{n+1})$. A Neumann
 
 []{#tridiagonal-structure}
 
-We can see the structure of the assembled matrix by grouping its rows and columns according to horizontal grid line. On the $4\times4$ grid, each group contains four consecutive nodes. Grouping them from bottom to top gives
+With nodes numbered from $0$ to $15$, the assembled matrix has one row for each nodal equation and one column for each nodal value. The horizontal and vertical lines separate the four grid lines, ordered from bottom to top. Each interior row uses the coefficients from the [stencil coefficient table](#collecting-the-stencil-coefficients), evaluated at the node for that row.
+
+::: {style="overflow-x: auto; font-size: 80%;"}
+
+$$
+\begin{array}{r|cccc|cccc|cccc|cccc}
+[\mathbf A]_{k,\ell} & \scriptstyle 0 & \scriptstyle 1 & \scriptstyle 2 & \scriptstyle 3 & \scriptstyle 4 & \scriptstyle 5 & \scriptstyle 6 & \scriptstyle 7 & \scriptstyle 8 & \scriptstyle 9 & \scriptstyle 10 & \scriptstyle 11 & \scriptstyle 12 & \scriptstyle 13 & \scriptstyle 14 & \scriptstyle 15 \\ \hline
+\scriptstyle 0 & 1 & 0 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\scriptstyle 1 & 0 & 1 & 0 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\scriptstyle 2 & 0 & 0 & 1 & 0 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\scriptstyle 3 & 0 & 0 & 0 & 1 & 0 & 0 & 0 & -1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+\scriptstyle 4 & 0 & 0 & 0 & 0 & 1 & -1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\scriptstyle 5 & 0 & A_{1,0} & 0 & 0 & A_{0,1} & A_{1,1} & A_{2,1} & 0 & 0 & A_{1,2} & 0 & 0 & 0 & 0 & 0 & 0 \\
+\scriptstyle 6 & 0 & 0 & A_{2,0} & 0 & 0 & A_{1,1} & A_{2,1} & A_{3,1} & 0 & 0 & A_{2,2} & 0 & 0 & 0 & 0 & 0 \\
+\scriptstyle 7 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 1 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 \\ \hline
+\scriptstyle 8 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & -1 & 0 & 0 & 0 & 0 & 0 & 0 \\
+\scriptstyle 9 & 0 & 0 & 0 & 0 & 0 & A_{1,1} & 0 & 0 & A_{0,2} & A_{1,2} & A_{2,2} & 0 & 0 & A_{1,3} & 0 & 0 \\
+\scriptstyle 10 & 0 & 0 & 0 & 0 & 0 & 0 & A_{2,1} & 0 & 0 & A_{1,2} & A_{2,2} & A_{3,2} & 0 & 0 & A_{2,3} & 0 \\
+\scriptstyle 11 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & -1 & 1 & 0 & 0 & 0 & 0 \\ \hline
+\scriptstyle 12 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 & 0 \\
+\scriptstyle 13 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 & 0 \\
+\scriptstyle 14 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1 & 0 \\
+\scriptstyle 15 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 0 & 1
+\end{array}
+$$
+
+:::
+
+Each outlined $4\times4$ block contains the equations for one grid line and the unknowns on another. In the first block row, the bottom Neumann equations give $\mathbf I$ on the diagonal and $-\mathbf I$ immediately to its right. In the last block row, the top Dirichlet equations give $\mathbf I$ on the diagonal. In the two middle block rows, $\mathbf B_{j,m}$ couples equations on grid line $j$ to values on grid line $m$. For example, row $5$ has its coefficient in column $1$ in $\mathbf B_{1,0}$, those in columns $4,5,6$ in $\mathbf B_{1,1}$, and the one in column $9$ in $\mathbf B_{1,2}$.
+
+Replacing each group of coefficients by its block symbol gives
 
 $$
 \mathbf A=
@@ -344,7 +374,7 @@ $$
 \end{bmatrix}.
 $$
 
-Each $4\times4$ block $\mathbf B_{j,m}$ contains the entries for equations on line $j$ and unknowns on line $m$. For example, row $5$ couples to column $1$ on line $0$, columns $4,5,6$ on line $1$, and column $9$ on line $2$. These entries fall in three adjacent blocks. The first block row enforces the bottom derivative, and the last sets the top values. Only the main block diagonal and its two immediate neighbors can contain nonzero blocks. This is the **block tridiagonal** structure of the matrix.
+Only the main block diagonal and its two immediate neighbors can contain nonzero blocks. This is the **block tridiagonal** structure of the matrix.
 
 For example, the diagonal block $\mathbf B_{1,1}$ contains rows and columns $4$ through $7$, corresponding to the four nodes on grid line $j=1$.
 

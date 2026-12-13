@@ -108,3 +108,14 @@ the skill's guidance on scientific fidelity, exports, and visual inspection.
   applicable. Run the repository's relevant checks. Report any unverified visual
   QA or renderer limitations explicitly; successful rendering alone is not visual
   verification. Do not claim underlying numerical validity from appearance.
+
+## Course prose and finite-volume notation
+
+Use declarative sentences in explanatory course text. Introduce derivations by
+describing the operation and its result. Display complete equations with a
+defined left-hand side and an equality, approximation, or other relation.
+
+Use OpenFOAM owner/neighbour notation for finite-volume geometry. Across an
+internal face, P denotes the owner cell center, N the neighbour cell center,
+and f the face. Define the orientation of the face area vector explicitly.
+Retain established course symbols for physical quantities.

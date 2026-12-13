@@ -1,0 +1,389 @@
+---
+title: Finite volume method
+subtitle: Lecture 7
+bibliography: ../references.bib
+---
+
+## Learning objectives
+
+After this lecture, we can
+
+- explain how a shared face flux enforces conservation on a polyhedral mesh,
+- distinguish a cell average from a vertex value and derive the cell balance for convection and diffusion,
+- use a Taylor expansion to explain the accuracy of centroid quadrature, and
+- reconstruct convective and diffusive face fluxes and explain how mesh geometry and boundary conditions affect their accuracy.
+
+## The finite volume method in a nutshell
+
+1. **Subdivision into control volumes.** The mesh divides the domain into a finite set of cells that fill it without overlapping.
+2. **Integral balance in each cell.** We integrate the conservation law over each cell. Gauss's divergence theorem turns the volume integral of a flux divergence into the net outward flux through the cell boundary.
+3. **Approximation of the integrals.** We approximate the volume and face integrals and compute one numerical flux per shared face. Whatever leaves one cell through that face enters its neighbour, so the discrete balance conserves the transported quantity.
+
+In [Lecture 6](lecture_06.qmd), we started with derivatives at grid nodes and replaced them by differences of nearby values. Here we start with a balance over a region. The distinction is the starting equation and the meaning of the unknown. On a uniform grid the two routes can yield the same stencil, as we will see for diffusion. The conservative flux differences in [Lecture 5](lecture_05.py) already exhibited the same cancellation between neighbours.
+
+Spatial accuracy beyond second order is generally harder to achieve with finite volumes on an unstructured mesh than with finite differences on a uniform grid. On the uniform grid, Taylor expansion gives a higher-order derivative formula by combining more nodal values. On polyhedral cells, a higher-order finite volume scheme must reconstruct the field from **cell averages** on a geometry-dependent stencil and integrate the resulting fluxes over each face to matching accuracy.
+
+Triangles, quadrilaterals and more general polygons can cover a two-dimensional domain. Their three-dimensional counterparts include tetrahedra, hexahedra and polyhedra with other face counts. One way to form a polygonal cell is to connect the centers of the triangles surrounding an interior mesh vertex. In three dimensions, the centers of the surrounding tetrahedra similarly form the vertices of a polyhedral cell. The same cell balance applies to each shape. This freedom makes it possible to follow curved boundaries and change resolution locally. With the structured finite differences of Lecture 6, fitting the same geometry generally requires additional machinery, such as a coordinate mapping or several connected grid blocks.
+
+![](media/fv-shapes-light.svg){.light-content width=100% fig-alt="Three planar cell outlines above three-dimensional cells with hidden edges dashed."}
+![](media/fv-shapes-dark.svg){.dark-content width=100% fig-alt="Three planar cell outlines above three-dimensional cells with hidden edges dashed."}
+
+A **hybrid mesh** combines cell types. In the schematic airfoil section below, thin quadrilateral layers follow the wall. The adjacent triangles match the spacing of the outermost layer and generally grow with distance from the airfoil. Orange shading identifies the locally refined triangles. A band of smaller cells above the upper surface illustrates local refinement where a shock might form in transonic flow. Finer spacing across the expected shock helps resolve the sharp pressure rise over a shorter distance. A second refined region surrounds the trailing edge and extends downstream along the wake. Smaller cells there help resolve the velocity deficit and the steep velocity gradients across the wake as it widens downstream. In three dimensions, a section through prismatic wall layers can have this quadrilateral appearance. The short wall-normal spacing resolves steep gradients near the surface while the outer cells allow the mesh spacing and orientation to change.
+
+![](media/fv-hybrid-light.svg){.light-content width=100% fig-alt="Airfoil mesh cross-section with blue wall layers and orange refined cells above the upper surface, around the trailing edge and along the wake."}
+![](media/fv-hybrid-dark.svg){.dark-content width=100% fig-alt="Airfoil mesh cross-section with blue wall layers and orange refined cells above the upper surface, around the trailing edge and along the wake."}
+
+### A shared face between two cells
+
+An internal face belongs to two cells. Their outward normals point in opposite directions, so transport that leaves one cell enters the other. To compute a single signed flux through the face, we need a common reference direction.
+
+One way to choose this direction is **owner–neighbour addressing**. For each internal face $f$, one cell is designated the owner $P$ and the other the neighbour $N$. For example, the adjacent cell with the smaller global cell label can serve as the owner. With the example labels in the sketch, cell 17 is the owner $P$ and cell 42 is the neighbour $N$. The unit normal $\mathbf n_f$ points from the owner towards the neighbour, independently of the flow direction.
+
+![](media/fv-control-volumes-light.svg){.light-content width=100% fig-alt="Two polygonal cells with centroids joined by a dashed line. Their shared face has a marked midpoint and an outward normal pointing from owner P (cell 17) to neighbour N (cell 42)."}
+![](media/fv-control-volumes-dark.svg){.dark-content width=100% fig-alt="Two polygonal cells with centroids joined by a dashed line. Their shared face has a marked midpoint and an outward normal pointing from owner P (cell 17) to neighbour N (cell 42)."}
+
+The cell centers have position vectors $\mathbf x_P$ and $\mathbf x_N$, and the face centroid is at $\mathbf x_f$. The owner has volume $V_P$ and boundary $\partial V_P$. In this sketch the cells have unit depth. The face area vector $\mathbf S_f=|\mathbf S_f|\mathbf n_f$ is outward for $P$, so the outward area vector for $N$ is $-\mathbf S_f$. The **same numerical flux** then enters the two cell balances with opposite signs, so its contributions cancel when the balances are added.
+
+## Where do we store the unknowns?
+
+**Cell-centered arrangement.** Each mesh cell is a control volume. For a constant-density scalar, the stored value $\varphi_P$ approximates the cell average,
+
+$$
+\varphi_P \approx \frac{1}{V_P}\int_{V_P}\varphi\,\mathrm{d}V.
+$$
+
+We associate it with the volume centroid $\mathbf{x}_P$. This gives one balance per mesh cell, even on a polygonal mesh. The difficulty is that neither the scalar nor its normal derivative is stored at the face where transport occurs. Boundary values also live a distance away from the first unknown.
+
+**Vertex-centered arrangement.** For a vertex $v$ at position $\mathbf{x}_v$, the stored value $\varphi_v$ approximates the field at that point,
+
+$$
+\varphi_v \approx \varphi(\mathbf{x}_v).
+$$
+
+The balance associated with this unknown applies to the surrounding *dual control volume*. On a triangular mesh, segments from triangle centroids to edge midpoints form its boundary. Vertex values support interpolation within each adjacent element, and a boundary vertex can carry prescribed data directly. Constructing the dual faces and closing partial volumes at boundaries takes additional geometry. A vertex sample can differ from the dual-volume average when the vertex lies away from the dual centroid.
+
+![](media/fv-arrangements-light.svg){.light-content width=100% fig-alt="The same triangular mesh shows a highlighted triangle with its centroid on the left and a dual volume around a mesh vertex on the right."}
+![](media/fv-arrangements-dark.svg){.dark-content width=100% fig-alt="The same triangular mesh shows a highlighted triangle with its centroid on the left and a dual volume around a mesh vertex on the right."}
+
+The dot locates the unknown in each sketch. The shaded region is the control volume over which its balance is enforced.
+
+Cell-centered storage is common in finite-volume CFD solvers for polyhedral meshes because the mesh already supplies the geometry needed for each balance. Each cell has a volume, and each internal face identifies the two cells that exchange flux through it. The solver can therefore compute the flux once on the existing face and apply it directly to the two cell balances. A vertex-centered solver also needs the geometry of the dual control volumes, including their faces at the domain boundary. We use the cell-centered arrangement in the discretization below.
+
+## From the transport equation to the cell balance
+
+For a sufficiently smooth vector field $\mathbf{F}$ and a fixed cell with a piecewise smooth boundary, Gauss's divergence theorem states that
+
+$$
+\int_{V_P}\nabla\cdot\mathbf F\,dV
+=\int_{\partial V_P}\mathbf F\cdot\mathbf n\,dA
+=\sum_{f\subset\partial V_P}\int_f\mathbf F\cdot\mathbf n_f\,dA .
+$$
+
+In a balance for cell $P$, each face normal is taken outward from that cell. A positive normal flux therefore represents outward transport. Gauss's theorem gives neighbouring balances a common quantity to exchange: the integral over their shared face. If $\mathcal F_{P,f}$ and $\mathcal F_{N,f}$ denote its outward contributions, then
+
+$$
+\mathcal F_{P,f}+\mathcal F_{N,f}=\mathcal F_f-\mathcal F_f=0.
+$$
+
+This cancellation survives discretization when both cells use the **same numerical face flux**. Summing over any group of cells leaves only fluxes across its outer boundary. Two independently approximated cell divergences have no such guarantee.
+
+The generic convection–diffusion equation from [Lecture 1](lecture_01.py) reads
+
+$$
+\partial_t(\rho\varphi)+\nabla\cdot(\rho\mathbf u\varphi)
+=\nabla\cdot(\Gamma\nabla\varphi)+S_\varphi .
+$$
+
+Integration over the cell converts each divergence into a sum of face integrals. On a **static mesh**, the integration region $V_P$ is fixed in space, so the time derivative can pass outside the volume integral:
+
+$$
+\int_{V_P}\partial_t(\rho\varphi)\,\mathrm{d}V
+=\frac{\mathrm{d}}{\mathrm{d}t}\int_{V_P}\rho\varphi\,\mathrm{d}V.
+$$
+
+On a **moving mesh**, the cell boundary can sweep through the transported field. If $\mathbf{w}$ is the local mesh velocity and $\mathbf{n}$ is the outward unit normal, the transport theorem gives
+
+$$
+\frac{\mathrm{d}}{\mathrm{d}t}\int_{V_P(t)}\rho\varphi\,\mathrm{d}V
+=\int_{V_P(t)}\partial_t(\rho\varphi)\,\mathrm{d}V
++\int_{\partial V_P(t)}\rho\varphi\,\mathbf{w}\cdot\mathbf{n}\,\mathrm{d}A.
+$$
+
+This additional term accounts for transport due to boundary motion, even when the cell moves without changing its volume. For the static mesh used here, $\mathbf{w}=\mathbf{0}$ and the exact cell balance becomes
+
+$$
+\frac{d}{dt}\int_{V_P}\rho\varphi\,dV
+=\sum_f\int_f\Gamma\nabla\varphi\cdot\mathbf n_f\,dA
+-\sum_f\int_f\rho\varphi\mathbf u\cdot\mathbf n_f\,dA
++\int_{V_P} S_\varphi\,dV .
+$$
+
+The sign of the diffusion term follows from writing the physical diffusive flux as $-\Gamma\nabla\varphi$. With both physical fluxes counted outward, a net outward transport reduces the stored amount.
+
+### A volume integral of a gradient
+
+Gauss's theorem also gives a surface representation of a scalar gradient. For a scalar $\varphi$ and the identity matrix $\mathbf I$, we have $\nabla\varphi=\nabla\cdot(\varphi\mathbf I)$. To see why, the $x$ row of $\varphi\mathbf I$ has $\varphi$ in the $x$ column and zeros elsewhere, so its divergence is $\partial_x\varphi$. Each remaining row gives the corresponding component of the gradient.
+
+Applying Gauss's theorem row by row and using $\mathbf I\mathbf n_f=\mathbf n_f$ gives the exact identity
+
+$$
+\int_{V_P}\nabla\varphi\,dV
+=\int_{V_P}\nabla\cdot(\varphi\mathbf I)\,dV
+=\sum_f\int_f(\varphi\mathbf I)\mathbf n_f\,dA
+=\sum_f\int_f\varphi\,\mathbf n_f\,dA .
+$$
+
+In the scalar transport equation above, the gradient appears inside the diffusive flux. In the next lecture, the Navier–Stokes momentum balance contains the pressure force $-\nabla p$ per unit volume. The same identity gives the net pressure force on a cell as a sum of inward face forces,
+
+$$
+-\int_{V_P}\nabla p\,dV = -\sum_f \int_f p\,\mathbf n_f\,dA .
+$$
+
+## From a scalar step to a displacement vector
+
+To analyze the consistency of the finite volume scheme, we need to know how its approximation errors change as the mesh is refined. For example, how accurately does a value at a cell or face centroid represent the average over that cell or face? On a multidimensional mesh, the displacement from the centroid to a point of integration can have components in several coordinate directions. A multidimensional Taylor expansion lets us identify which terms cancel on averaging and which determine the leading error.
+
+In [Lecture 3](lecture_03.py#taylor-expansion-and-approximation-error), the signed step $h$ took us from $x_i$ to $x_i+h$. For a smooth field $q$, the expansion through second order was
+
+$$
+q(x_i+h)=q(x_i)+h q'(x_i)+\frac{h^2}{2}q''(x_i)+O(|h|^3).
+$$
+
+Inside a control volume, the displacement from the centroid $\mathbf x_P$ to a point $\mathbf x$ has both length and direction. The vector $\mathbf r=\mathbf x-\mathbf x_P$ contains both. Along the straight segment joining these points, the field is an ordinary function of one variable,
+
+$$
+g(s)=q(\mathbf x_P+s\mathbf r),\qquad 0\le s\le 1.
+$$
+
+At $s=0$ we are at the centroid, and at $s=1$ we have traversed the entire displacement. To apply the chain rule, we write the position along the segment as $\mathbf x(s)=\mathbf x_P+s\mathbf r$. Each coordinate satisfies $x_i(s)=x_{P,i}+s r_i$, so $dx_i/ds=r_i$. As $s$ changes, each coordinate contributes to the change in $q$:
+
+$$
+g'(s)=\sum_i \frac{\partial q}{\partial x_i}(\mathbf x(s))\frac{dx_i}{ds}
+     =\sum_i r_i\,\partial_i q(\mathbf x(s)).
+$$
+
+For the second derivative, the components $r_i$ are constant along this straight segment. Each partial derivative $\partial_i q$ is itself a field evaluated at the moving point $\mathbf x(s)$, so the same chain rule applies again:
+
+$$
+g''(s)=\sum_i r_i\frac{d}{ds}\big[\partial_i q(\mathbf x(s))\big]
+      =\sum_{i,j} r_i\,\partial_j\partial_i q(\mathbf x(s))\,r_j.
+$$
+
+At $s=0$, the derivatives are evaluated at $\mathbf x(0)=\mathbf x_P$. In vector and matrix notation the two sums become
+
+$$
+g'(0)=\nabla q(\mathbf x_P)\cdot\mathbf r,\qquad
+g''(0)=\mathbf r^{\mathsf T}\mathbf H_q(\mathbf x_P)\mathbf r .
+$$
+
+Here $\mathbf H_q$ is the **Hessian**, the matrix of second partial derivatives. In two dimensions, with $\mathbf r=(r_x,r_y)^{\mathsf T}$ and all derivatives evaluated at $\mathbf x_P$, the two terms read
+
+$$
+\begin{aligned}
+g'(0)&=r_x\,\partial_x q+r_y\,\partial_y q,\\
+g''(0)&=r_x^2\,\partial_{xx}q
+       +2r_xr_y\,\partial_{xy}q+r_y^2\,\partial_{yy}q.
+\end{aligned}
+$$
+
+The mixed derivative appears twice because differentiating along the segment gives both $\partial_{xy}q$ and $\partial_{yx}q$, which agree for a smooth field. For a step along the $x$ axis, $r_x=h$ and $r_y=0$, so only the familiar $x$ derivatives remain.
+
+Applying the one-dimensional Taylor formula to $g(1)$ about $s=0$ now gives the multidimensional expansion. Including the cubic term makes the pattern of higher derivatives explicit:
+
+$$
+\begin{aligned}
+q(\mathbf x_P+\mathbf r)
+={}&q(\mathbf x_P)
++\big[(\mathbf r\cdot\nabla)q\big](\mathbf x_P)
++\tfrac12\big[(\mathbf r\cdot\nabla)^2 q\big](\mathbf x_P)\\
+&+\tfrac16\big[(\mathbf r\cdot\nabla)^3 q\big](\mathbf x_P)
++O(|\mathbf r|^4).
+\end{aligned}
+$$
+
+The quadratic term contains the same second derivatives as the Hessian expression above, since
+
+$$
+\big[(\mathbf r\cdot\nabla)^2 q\big](\mathbf x_P)
+=\mathbf r^{\mathsf T}\mathbf H_q(\mathbf x_P)\mathbf r .
+$$
+
+Each application of $\mathbf r\cdot\nabla$ differentiates in the direction of the same fixed displacement and introduces one factor of its length. The displayed remainder assumes bounded fourth derivatives along the segment. For the midpoint rule below, bounded second derivatives suffice: after the linear term, the remainder is already $O(|\mathbf r|^2)$.
+
+## One integration point per cell and per face
+
+For a scalar integrand $q$, the exact **cell average** and **face average** are defined by
+
+$$
+\overline q_P=\frac{1}{V_P}\int_{V_P}q\,dV,
+\qquad
+\overline q_f=\frac{1}{|\mathbf S_f|}\int_f q\,dA .
+$$
+
+The cell-centered value $q_P$ approximates $\overline q_P$. For a face integral, the face-centered value $q_f$ approximates $\overline q_f$ and is reconstructed from cell data or boundary data. For transport through a face, $q$ is the **entire normal flux density**. For example, the convective integral requires the face average of $\rho\varphi\,\mathbf u\cdot\mathbf n_f$.
+
+The midpoint rule replaces each exact average by the point value of its integrand at the corresponding centroid. For a smooth field, a cell of diameter $h_P$, and a planar face of diameter $h_f$, the quadrature errors in the averages satisfy
+
+$$
+\overline q_P-q(\mathbf x_P)=O(h_P^2),
+\qquad
+\overline q_f-q(\mathbf x_f)=O(h_f^2).
+$$
+
+These estimates use exact point values. When the face value is reconstructed numerically, the total error has two contributions,
+
+$$
+q_f-\overline q_f
+=\underbrace{q_f-q(\mathbf x_f)}_{\text{reconstruction error}}
++\underbrace{q(\mathbf x_f)-\overline q_f}_{\text{midpoint quadrature error}} .
+$$
+
+A second-order approximation of the face average therefore requires the reconstruction error to be second order as well. If the volume itself is approximated, its relative error must also be $O(h_P^2)$ or smaller. Even a constant integrand requires this geometric accuracy.
+
+::: {.callout-note collapse="true"}
+## Optional proof: why one point gives second-order accuracy
+
+On a convex cell, every segment from the centroid to a point in the cell lies inside it. Retaining the constant and linear terms of the preceding expansion gives
+
+$$
+q(\mathbf x)=q(\mathbf x_P)+\nabla q(\mathbf x_P)\cdot\mathbf r+R(\mathbf x),
+\qquad |R(\mathbf x)|\le \tfrac12 M|\mathbf r|^2 ,
+$$
+
+where $M$ bounds the norm of the Hessian throughout the cell. The definition of the centroid makes the first moment vanish:
+
+$$
+\int_{V_P}\mathbf r\,dV
+=\int_{V_P}\mathbf x\,dV-V_P\mathbf x_P=\mathbf 0 .
+$$
+
+Integration of the expansion and division by $V_P$ therefore give
+
+$$
+|\overline q_P-q(\mathbf x_P)|
+\le \frac{1}{V_P}\int_{V_P}|R|\,dV
+\le \tfrac12 M h_P^2 .
+$$
+
+Symmetry about the integration point is sufficient for cancellation. The centroid also gives cancellation in an asymmetric cell. For another interior point $\mathbf x_0$, the normalized first moment is $V_P^{-1}\int_{V_P}(\mathbf x-\mathbf x_0)\,dV=\mathbf x_P-\mathbf x_0$. An offset proportional to $h_P$ can therefore leave a first-order error in the average. Convexity ensures the centroid and the Taylor segments lie in the cell; subdivision provides interior quadrature points for strongly concave cells.
+:::
+
+The same argument applies on each planar face with its area centroid, face diameter $h_f$, and the scalar normal flux density $q$:
+
+$$
+\int_f q\,dA=|\mathbf S_f|\overline q_f
+=|\mathbf S_f|\left[q(\mathbf{x}_f)+O(h_f^2)\right].
+$$
+
+One centroid sample per face integrates all linear variations across that face exactly. A single sample for the whole cell boundary would miss the different face normals and fluxes. For smooth fields, one point per cell and one per face therefore suffice for second-order quadrature with consistent geometry. The reconstructed integrand must also be accurate there. Quadrature accuracy alone does not establish the order of the assembled divergence after division by the cell volume.
+
+## The semi-discrete equation
+
+The discrete outward mass flow rate $F_f$ for cell $P$ follows from midpoint quadrature,
+
+$$
+F_f=(\rho\mathbf u)_f\cdot\mathbf S_f
+\approx\int_f\rho\mathbf u\cdot\mathbf n_f\,dA .
+$$
+
+Using subscripts $f$ for reconstructions at the face centroid gives
+
+$$
+V_P\frac{d(\rho\varphi)_P}{dt}
+=\sum_f\left[
+\underbrace{|\mathbf S_f|\Gamma_f(\partial_n\varphi)_f}_{\text{diffusion}}
+-\underbrace{F_f\varphi_f}_{\text{convection}}
+\right]+V_P(S_\varphi)_P .
+$$
+
+Here $(\rho\varphi)_P$ represents the average of the conserved product. For each internal face, the bracket is computed once in the owner orientation and enters the two adjacent balances with opposite signs. Summing over cells leaves only boundary contributions and volume sources. Time is still continuous; a time integrator such as backward Euler can now advance these balances.
+
+## Diffusion across an internal face
+
+The vector $\mathbf d=\mathbf x_N-\mathbf x_P$ joins the centers, with length $d=|\mathbf d|$ and direction $\hat{\mathbf d}=\mathbf d/d$. Linear reconstruction along this line gives the directional derivative
+
+$$
+(\partial_{\hat{\mathbf d}}\varphi)_f\approx
+\frac{\varphi_N-\varphi_P}{d}.
+$$
+
+Diffusion requires the derivative along $\mathbf n_f$. In the sketch, the center line passes through the face centroid but makes an angle $\theta$ with the normal. Even for a linear field the two-point slope then measures a different directional derivative: $\partial_n\varphi-\partial_{\hat{\mathbf d}}\varphi=(\mathbf n_f-\hat{\mathbf d})\cdot\nabla\varphi$.
+
+![](media/fv-non-orthogonality-light.svg){.light-content width=100% fig-alt="The dashed center line crosses the face centroid at an angle theta to the outward normal."}
+![](media/fv-non-orthogonality-dark.svg){.dark-content width=100% fig-alt="The dashed center line crosses the face centroid at an angle theta to the outward normal."}
+
+Several non-orthogonality corrections are available for approximating the face-normal derivative on such meshes.
+
+On a uniform Cartesian grid the face centroid is halfway between centers and $\hat{\mathbf d}=\mathbf n_f$. For pure one-dimensional diffusion with constant $\rho,\Gamma$ and no source, the neighbours to the right and left are $N_+$ and $N_-$. The outward normals of the two faces of $P$ have opposite signs. With $V_P=|\mathbf S_f|\Delta x$, the complete cell equation becomes
+
+$$
+\begin{aligned}
+\rho V_P\frac{d\varphi_P}{dt}
+&=\Gamma|\mathbf S_f|\left[
+\frac{\varphi_{N_+}-\varphi_P}{\Delta x}
++\frac{\varphi_{N_-}-\varphi_P}{\Delta x}\right],\\
+\frac{d\varphi_P}{dt}
+&=\frac{\Gamma}{\rho}
+\frac{\varphi_{N_+}-2\varphi_P+\varphi_{N_-}}{\Delta x^2}.
+\end{aligned}
+$$
+
+The second line recovers the centered second derivative from Lecture 6 with diffusivity $\Gamma/\rho$.
+
+## Convection across an internal face
+
+**Linear interpolation.** The point $\mathbf{x}_*$ is the intersection of the center-to-center segment with the face plane and the interpolation fraction is $\lambda_f=|\mathbf{x}_*-\mathbf{x}_P|/d$. Interpolating along the segment gives
+
+$$
+\varphi_*=(1-\lambda_f)\varphi_P+\lambda_f\varphi_N .
+$$
+
+On a uniform Cartesian grid $\lambda_f=1/2$ and $\mathbf{x}_*=\mathbf{x}_f$, so this is the centered face value. It is second-order accurate for smooth fields there, but can produce oscillations when convection dominates.
+
+In the sketch below the center line is parallel to the normal, yet it crosses the face at $\mathbf x_*$ below the centroid $\mathbf x_f$. The arrow along the face shows the displacement between the point where linear interpolation supplies a value and the point where midpoint quadrature needs it.
+
+![](media/fv-skewness-light.svg){.light-content width=100% fig-alt="The horizontal center line crosses the face below its centroid. An arrow along the face joins the interpolation point to the centroid."}
+![](media/fv-skewness-dark.svg){.dark-content width=100% fig-alt="The horizontal center line crosses the face below its centroid. An arrow along the face joins the interpolation point to the centroid."}
+
+This displacement is the **skewness** of the face in the interpolation geometry. A displacement of order $h$ can cause a first-order error in the face value, even for a linear field. Several skewness corrections are available. Here the non-orthogonality angle is zero, illustrating that the two geometric errors can occur independently.
+
+A practical goal in mesh generation is to keep both non-orthogonality and skewness small. The mean non-orthogonality angle and mean relative skewness (the centroid displacement scaled by a local mesh length) describe typical faces. **The maximum of each measure deserves particular attention:** a low mean can hide a few highly distorted faces where a normal derivative or face value is poorly approximated. These geometric measures identify faces worth inspecting; the actual flux error also depends on the local field.
+
+**Upwind interpolation.** The cell supplying fluid to the face determines its upwind value:
+
+$$
+F_f\varphi_f=
+\begin{cases}
+F_f\varphi_P,& F_f\ge 0,\\
+F_f\varphi_N,& F_f<0 .
+\end{cases}
+$$
+
+The upwind value is generally first-order accurate at the face. It introduces numerical diffusion that smooths sharp profiles, as in Lecture 6. Both interpolation choices conserve the transported quantity when the neighbouring cell uses the same face flux.
+
+Other convective fluxes use a fixed blend of linear and upwind interpolation or adjust the interpolation to the local solution using a limiter. Two common frameworks for designing limiters are total variation diminishing (TVD) and the normalized variable diagram (NVD). In one dimension, suitable schemes preserve bounds on the updated cell averages under specified time-stepping conditions. On an arbitrary polyhedral mesh, a one-dimensional limiter criterion alone gives no such guarantee: boundedness depends on the combined fluxes through all faces and on the time update.
+
+**Recommended reading.** @jasak1999nvd describe how the NVD construction extends to unstructured meshes.
+
+## Boundary faces
+
+A boundary face has one adjacent cell $P$. Its contribution remains in the cell balance, where the boundary data close the flux approximation. For an orthogonal boundary face, its centroid lies a normal distance $\delta$ from the cell center. On a uniform grid ending at the face, $\delta=\Delta x/2$.
+
+- **Dirichlet**, $\varphi=g_D$. The face value is prescribed. Linear reconstruction from cell center to face gives the outward-gradient contribution $D_f=|\mathbf S_f|\Gamma_f(g_D-\varphi_P)/\delta$. In an implicit equation the term proportional to $\varphi_P$ enters the diagonal and the known term enters the right-hand side. On an oblique connection, the normal derivative requires a gradient correction as for an internal face.
+- **Neumann**, $\nabla\varphi\cdot\mathbf n=g_N$. The prescribed derivative fixes the diffusion contribution directly, $D_f=|\mathbf S_f|\Gamma_f g_N$. In particular, homogeneous Neumann data give zero diffusive transport through the face. If a face value is needed, a linear normal reconstruction on the orthogonal geometry gives $\varphi_f\approx\varphi_P+\delta g_N$.
+
+**Consistency of the boundary flux.** For smooth Dirichlet data, the two-point formula above is generally only first-order accurate for the normal derivative *at the face*. For example, on a uniform one-dimensional mesh the boundary cell extends a distance $2\delta$ inward from the face. Taylor expansion about the face and averaging over that cell give
+
+$$
+\frac{g_D-\overline\varphi_P}{\delta}
+=(\partial_n\varphi)_f
+-\frac{2\delta}{3}(\partial_{nn}\varphi)_f+O(\delta^2),
+$$
+
+where $\overline\varphi_P$ is the exact cell average and $\partial_{nn}$ denotes the second derivative in the normal direction. The leading error is proportional to $\delta$ even with exact boundary data.
+
+For Neumann data, the normal derivative is supplied directly. If $g_N$ is its exact face average and $\Gamma$ is constant over the face, $D_f=|\mathbf S_f|\Gamma g_N$ gives the exact integrated diffusion contribution. If the smooth flux density $\Gamma g_N$ is sampled at the centroid of a planar face of diameter $h_f$, midpoint quadrature gives an $O(h_f^2)$ error in the face average and an $O(|\mathbf S_f|h_f^2)$ error in the integral. These local flux estimates alone do not determine the convergence order of the computed cell averages.
+
+For convection the direction matters. Upwind convection at inflow ($F_f<0$) uses the incoming state, commonly prescribed as $g_D$. At outflow ($F_f>0$) it uses $\varphi_P$. A zero-gradient outlet can therefore have zero diffusion and still carry scalar out at the rate $F_f\varphi_P$. This distinction is essential when checking the total boundary balance.
+
+## References
